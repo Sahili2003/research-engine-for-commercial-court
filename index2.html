@@ -1,0 +1,461 @@
+<!--
+AI Driven Research Engine for Commercial Court
+Single-file web app (HTML/CSS/JS) suitable to run in VS Code.
+Save this file as `index.html`. To run:
+  1. Install Live Server extension in VS Code (recommended) and click "Go Live" OR
+  2. Open the file directly in your browser (some features like localStorage work the same).
+
+Features included:
+ - Advocate login (sample account provided) and simple registration stored in localStorage
+ - Dashboard for logged-in advocates
+ - Case History listing with stub/sample cases
+ - Case detail viewer and "Find similar cases" using keyword-based cosine similarity
+ - Add new case (local only)
+
+This is a frontend-only prototype (no backend). For production, move authentication, storage,
+and search indexing to a secure server/database and implement proper access control.
+-->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Research Engine — Commercial Court (Prototype)</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#96a0b5;--accent:#6ee7b7;--glass:rgba(255,255,255,0.03)}
+    *{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{margin:0;background:linear-gradient(180deg,#071029 0%, #071827 100%);color:#e6eef6;min-height:100vh}
+    .container{max-width:1100px;margin:28px auto;padding:20px}
+
+    /* Header */
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:48px;height:48px;border-radius:10px;background:linear-gradient(135deg,#1e293b,#0ea5a5);display:flex;align-items:center;justify-content:center;font-weight:700}
+    h1{font-size:18px;margin:0}
+    p.lead{margin:0;color:var(--muted);font-size:13px}
+
+    /* Card */
+    .card{background:var(--card);padding:16px;border-radius:12px;box-shadow:0 4px 24px rgba(2,6,23,0.6);}
+
+    /* Layout */
+    .layout{display:grid;grid-template-columns:280px 1fr;gap:18px}
+    nav{min-height:500px}
+    .nav-link{display:block;padding:10px;border-radius:8px;color:var(--muted);text-decoration:none;margin-bottom:6px}
+    .nav-link.active{background:var(--glass);color:var(--accent)}
+
+    /* Login box */
+    .auth-wrap{max-width:420px;margin:40px auto}
+    .field{margin-bottom:12px}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    input,textarea,select{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    button{padding:10px 12px;border-radius:8px;border:0;background:linear-gradient(90deg,#10b981,#06b6d4);color:#042d2b;font-weight:600;cursor:pointer}
+    .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+
+    /* Case list */
+    .case-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+    .case{padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);cursor:pointer}
+    .case h3{margin:0;font-size:15px}
+    .meta{font-size:12px;color:var(--muted);margin-top:8px}
+
+    /* Details */
+    .tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .tag{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:999px;font-size:12px;color:var(--muted)}
+
+    /* Responsive */
+    @media (max-width:880px){.layout{grid-template-columns:1fr}.nav{display:flex;gap:8px;overflow:auto}}
+
+    footer{margin-top:26px;color:var(--muted);font-size:13px;text-align:center}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">AI</div>
+        <div>
+          <h1>AI Research Engine — Commercial Court (Prototype)</h1>
+          <p class="lead">Advocate portal — study similar cases, manage history, and research efficiently</p>
+        </div>
+      </div>
+      <div id="user-area"></div>
+    </header>
+
+    <main id="app" class="card">
+      <!-- Auth view -->
+      <div id="auth-view">
+        <div class="auth-wrap">
+          <h2>Advocate login</h2>
+          <div class="field">
+            <label for="email">Email</label>
+            <input id="email" placeholder="advocate@example.com">
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <input id="password" type="password" placeholder="password">
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="btn-login">Log in</button>
+            <button class="btn-ghost" id="btn-show-register">Register</button>
+          </div>
+          <hr style="margin:16px 0;border:0;border-top:1px solid rgba(255,255,255,0.03)">
+          <p style="color:var(--muted);font-size:13px">Demo account: <b>advocate@example.com</b> / <b>advocate123</b></p>
+        </div>
+
+        <div id="register" style="display:none;margin-top:24px;max-width:420px">
+          <h3>Create account</h3>
+          <div class="field"><label>Name</label><input id="reg-name"></div>
+          <div class="field"><label>Email</label><input id="reg-email"></div>
+          <div class="field"><label>Password</label><input id="reg-password" type="password"></div>
+          <div style="display:flex;gap:8px"><button id="btn-register">Register</button><button class="btn-ghost" id="btn-cancel-register">Cancel</button></div>
+        </div>
+      </div>
+
+      <!-- App layout -->
+      <div id="main-app" style="display:none">
+        <div class="layout">
+          <nav>
+            <div class="card">
+              <a class="nav-link active" data-view="dashboard">Dashboard</a>
+              <a class="nav-link" data-view="case-history">Case History</a>
+              <a class="nav-link" data-view="add-case">Add Case</a>
+              <a class="nav-link" data-view="profile">Profile</a>
+              <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03);margin:10px 0">
+              <div style="font-size:13px;color:var(--muted)">Signed in as <span id="signed-in-name"></span></div>
+              <div style="margin-top:8px"><button id="btn-logout" class="btn-ghost">Log out</button></div>
+            </div>
+          </nav>
+
+          <section>
+            <div id="view-dashboard" class="card view">
+              <h2>Dashboard</h2>
+              <p style="color:var(--muted)">Quick access and analytics (prototype)</p>
+
+              <div style="display:flex;gap:12px;margin-top:12px;flex-wrap:wrap">
+                <div class="card" style="flex:1;min-width:220px">
+                  <h3 id="stat-cases">0</h3>
+                  <div class="meta">Total cases in your library</div>
+                </div>
+                <div class="card" style="flex:1;min-width:220px">
+                  <h3 id="stat-saved">0</h3>
+                  <div class="meta">Cases you added</div>
+                </div>
+                <div class="card" style="flex:1;min-width:220px">
+                  <h3 id="stat-sim">—</h3>
+                  <div class="meta">Last similarity search score</div>
+                </div>
+              </div>
+
+              <div style="margin-top:16px">
+                <h3>Search similar cases</h3>
+                <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+                  <input id="quick-search" placeholder="Paste case summary or judgement to find similar cases">
+                  <button id="btn-quick-search">Find</button>
+                </div>
+                <div id="quick-results" style="margin-top:12px"></div>
+              </div>
+            </div>
+
+            <div id="view-case-history" class="card view" style="display:none">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <h2>Case History</h2>
+                <input id="filter" placeholder="Filter by keyword or tag" style="max-width:260px">
+              </div>
+              <div class="case-list" id="case-list" style="margin-top:12px"></div>
+            </div>
+
+            <div id="view-add-case" class="card view" style="display:none">
+              <h2>Add New Case</h2>
+              <div class="field"><label>Title</label><input id="case-title"></div>
+              <div class="field"><label>Court</label><input id="case-court"></div>
+              <div class="field"><label>Date</label><input id="case-date" type="date"></div>
+              <div class="field"><label>Tags (comma separated)</label><input id="case-tags"></div>
+              <div class="field"><label>Summary / Judgement</label><textarea id="case-summary" rows="6"></textarea></div>
+              <div style="display:flex;gap:8px"><button id="btn-add-case">Add Case</button><button class="btn-ghost" id="btn-clear-form">Clear</button></div>
+            </div>
+
+            <div id="view-profile" class="card view" style="display:none">
+              <h2>Profile</h2>
+              <p id="profile-info"></p>
+            </div>
+
+            <div id="view-case-detail" class="card view" style="display:none">
+              <button class="btn-ghost" id="btn-back">Back</button>
+              <h2 id="detail-title"></h2>
+              <div class="meta" id="detail-meta"></div>
+              <div class="tags" id="detail-tags"></div>
+              <div style="margin-top:12px;background:rgba(255,255,255,0.02);padding:12px;border-radius:8px" id="detail-summary"></div>
+
+              <div style="margin-top:16px">
+                <h3>Find similar cases</h3>
+                <div style="display:flex;gap:8px">
+                  <button id="btn-find-similar">Find Similar</button>
+                  <div id="similar-results" style="flex:1"></div>
+                </div>
+              </div>
+            </div>
+
+          </section>
+        </div>
+
+      </div>
+
+    </main>
+
+    <footer>
+      Prototype for Smart India Hackathon 1707 — AI Research Engine (client-side demo). For full project,
+      backend, legal dataset ingestion, and secure auth are required.
+    </footer>
+  </div>
+
+  <script>
+    /*************** Sample data and storage helpers ***************/
+    const sampleCases = [
+      {id:'c1',title:'ABC Traders vs XYZ Ltd — Breach of Commercial Contract',court:'Commercial Court, Kolkata',date:'2021-10-05',tags:['contract','breach','sale'],summary:`The plaintiff claimed that the defendant failed to deliver goods as per contract and withheld payment. Key issues: interpretation of force majeure clause, mitigation of damages, and whether notice was served.`},
+      {id:'c2',title:'PQR Pvt Ltd vs State Bank — Loan Enforcement',court:'NCLT',date:'2022-03-21',tags:['loan','enforcement','banking'],summary:`Dispute over non-performing asset classification and invocation of personal guarantees. Consideration of creditor duty and timelines.`},
+      {id:'c3',title:'MNO Exports vs Importer Z — Letter of Credit Dispute',court:'Commercial Court, Delhi',date:'2020-07-12',tags:['lc','trade','export'],summary:`Disagreement regarding discrepancies in shipping documents and dishonor of letter of credit. Issues: strict compliance vs substantial compliance.`},
+      {id:'c4',title:'Alpha Constructions vs Beta Builders — Arbitration & Jurisdiction',court:'High Court',date:'2019-11-02',tags:['arbitration','jurisdiction'],summary:`Whether arbitration clause ousts jurisdiction of civil courts and enforcement of arbitral awards.`},
+    ];
+
+    // Storage keys
+    const KEY_USERS = 'ai_ce_users_v1';
+    const KEY_CASES = 'ai_ce_cases_v1';
+    const KEY_SESSION = 'ai_ce_session_v1';
+
+    // Initialize local storage with demo data if empty
+    function initStorage(){
+      if(!localStorage.getItem(KEY_USERS)){
+        const demoUsers = [{name:'Demo Advocate',email:'advocate@example.com',password:'advocate123'}];
+        localStorage.setItem(KEY_USERS,JSON.stringify(demoUsers));
+      }
+      if(!localStorage.getItem(KEY_CASES)){
+        localStorage.setItem(KEY_CASES,JSON.stringify(sampleCases));
+      }
+    }
+
+    initStorage();
+
+    /*************** Simple client-side auth ***************/
+    function getUsers(){return JSON.parse(localStorage.getItem(KEY_USERS) || '[]')}
+    function saveUsers(users){localStorage.setItem(KEY_USERS,JSON.stringify(users))}
+    function getCases(){return JSON.parse(localStorage.getItem(KEY_CASES) || '[]')}
+    function saveCases(cases){localStorage.setItem(KEY_CASES,JSON.stringify(cases))}
+    function setSession(user){localStorage.setItem(KEY_SESSION,JSON.stringify(user))}
+    function clearSession(){localStorage.removeItem(KEY_SESSION)}
+    function getSession(){return JSON.parse(localStorage.getItem(KEY_SESSION) || 'null')}
+
+    /*************** UI helpers ***************/
+    const authView = document.getElementById('auth-view');
+    const mainApp = document.getElementById('main-app');
+    const userArea = document.getElementById('user-area');
+    const signedInName = document.getElementById('signed-in-name');
+
+    function showLoggedIn(user){
+      authView.style.display='none';
+      mainApp.style.display='block';
+      signedInName.textContent = user.name || user.email;
+      document.getElementById('signed-in-name').textContent = user.name || user.email;
+      document.getElementById('profile-info').textContent = `Name: ${user.name || '-'}\nEmail: ${user.email}`;
+      document.getElementById('user-area').innerHTML = `<div style="text-align:right;color:var(--muted)">${user.name||user.email}</div>`;
+      updateStats();
+      showView('dashboard');
+    }
+
+    function showLoggedOut(){
+      authView.style.display='block';
+      mainApp.style.display='none';
+      document.getElementById('user-area').innerHTML='';
+    }
+
+    // On load: check session
+    const session = getSession();
+    if(session){showLoggedIn(session)} else {showLoggedOut()}
+
+    /*************** Auth events ***************/
+    document.getElementById('btn-show-register').addEventListener('click',()=>{
+      document.getElementById('register').style.display='block';
+    });
+    document.getElementById('btn-cancel-register').addEventListener('click',()=>{
+      document.getElementById('register').style.display='none';
+    });
+
+    document.getElementById('btn-register').addEventListener('click',()=>{
+      const name = document.getElementById('reg-name').value.trim();
+      const email = document.getElementById('reg-email').value.trim().toLowerCase();
+      const password = document.getElementById('reg-password').value;
+      if(!email || !password){alert('Please provide email and password');return}
+      const users = getUsers();
+      if(users.some(u=>u.email===email)){alert('Email already exists');return}
+      users.push({name,email,password});
+      saveUsers(users);
+      alert('Registered — please login');
+      document.getElementById('register').style.display='none';
+    });
+
+    document.getElementById('btn-login').addEventListener('click',()=>{
+      const email = document.getElementById('email').value.trim().toLowerCase();
+      const password = document.getElementById('password').value;
+      const users = getUsers();
+      const user = users.find(u=>u.email===email && u.password===password);
+      if(!user){alert('Invalid credentials — try demo account (advocate@example.com / advocate123)');return}
+      setSession(user);showLoggedIn(user);
+    });
+
+    document.getElementById('btn-logout').addEventListener('click',()=>{
+      clearSession();showLoggedOut();
+    });
+
+    /*************** Navigation ***************/
+    document.querySelectorAll('.nav-link').forEach(a=>a.addEventListener('click',e=>{
+      document.querySelectorAll('.nav-link').forEach(x=>x.classList.remove('active'));
+      e.target.classList.add('active');
+      const view = e.target.getAttribute('data-view');
+      showView(view);
+    }));
+
+    function showView(name){
+      document.querySelectorAll('.view').forEach(v=>v.style.display='none');
+      if(name==='dashboard') document.getElementById('view-dashboard').style.display='block';
+      if(name==='case-history') renderCaseList(),document.getElementById('view-case-history').style.display='block';
+      if(name==='add-case') document.getElementById('view-add-case').style.display='block';
+      if(name==='profile') document.getElementById('view-profile').style.display='block';
+      window.scrollTo(0,0);
+    }
+
+    /*************** Case list rendering & filtering ***************/
+    function renderCaseList(filter){
+      const list = getCases();
+      const out = document.getElementById('case-list'); out.innerHTML='';
+      const q = (filter||document.getElementById('filter').value||'').toLowerCase().trim();
+      const filtered = list.filter(c=>{
+        if(!q) return true;
+        return (c.title+c.summary+(c.tags||[]).join(' ')+c.court).toLowerCase().indexOf(q)!==-1;
+      });
+      filtered.forEach(c=>{
+        const el = document.createElement('div');el.className='case';el.innerHTML=`<h3>${c.title}</h3><div class="meta">${c.court} — ${c.date}</div><div class="meta">Tags: ${ (c.tags||[]).join(', ') }</div>`;
+        el.addEventListener('click',()=>showCaseDetail(c.id));
+        out.appendChild(el);
+      });
+      document.getElementById('stat-cases').textContent = list.length;
+      document.getElementById('stat-saved').textContent = list.filter(c=>c.addedBy).length;
+    }
+
+    document.getElementById('filter').addEventListener('input',()=>renderCaseList());
+
+    /*************** Add case ***************/
+    document.getElementById('btn-add-case').addEventListener('click',()=>{
+      const title=document.getElementById('case-title').value.trim();
+      const court=document.getElementById('case-court').value.trim();
+      const date=document.getElementById('case-date').value||new Date().toISOString().slice(0,10);
+      const tags=(document.getElementById('case-tags').value||'').split(',').map(x=>x.trim()).filter(Boolean);
+      const summary=document.getElementById('case-summary').value.trim();
+      if(!title || !summary){alert('Title and summary required');return}
+      const cases = getCases();
+      const id = 'c'+Math.random().toString(36).slice(2,9);
+      const user = getSession();
+      cases.unshift({id,title,court,date,tags,summary,addedBy:user?user.email:null});
+      saveCases(cases);renderCaseList();updateStats();
+      alert('Case added locally');
+      document.getElementById('case-title').value='';document.getElementById('case-court').value='';document.getElementById('case-tags').value='';document.getElementById('case-summary').value='';
+    });
+
+    document.getElementById('btn-clear-form').addEventListener('click',()=>{
+      document.getElementById('case-title').value='';document.getElementById('case-court').value='';document.getElementById('case-tags').value='';document.getElementById('case-summary').value='';
+    });
+
+    /*************** Case detail & similar cases ***************/
+    let currentDetailCase = null;
+    function showCaseDetail(id){
+      const cases = getCases();
+      const c = cases.find(x=>x.id===id);
+      if(!c) return alert('Case not found');
+      currentDetailCase = c;
+      document.getElementById('detail-title').textContent = c.title;
+      document.getElementById('detail-meta').textContent = `${c.court} — ${c.date}`;
+      const tagsEl = document.getElementById('detail-tags'); tagsEl.innerHTML='';(c.tags||[]).forEach(t=>{const s=document.createElement('div');s.className='tag';s.textContent=t;tagsEl.appendChild(s)});
+      document.getElementById('detail-summary').textContent = c.summary;
+      document.querySelectorAll('.view').forEach(v=>v.style.display='none');
+      document.getElementById('view-case-detail').style.display='block';
+      window.scrollTo(0,0);
+    }
+
+    document.getElementById('btn-back').addEventListener('click',()=>{
+      showView('case-history');
+    });
+
+    document.getElementById('btn-find-similar').addEventListener('click',()=>{
+      if(!currentDetailCase) return;
+      const results = findSimilarCases(currentDetailCase.summary, currentDetailCase.id);
+      renderSimilarResults(results);
+    });
+
+    function renderSimilarResults(results){
+      const el = document.getElementById('similar-results'); el.innerHTML='';
+      if(!results.length) {el.textContent='No similar cases found'; return}
+      results.slice(0,6).forEach(r=>{
+        const d = document.createElement('div');d.className='card';d.style.marginTop='8px';
+        d.innerHTML = `<strong>${r.title}</strong><div class="meta">Score: ${r.score.toFixed(3)} — ${r.court} — ${r.date}</div><div style="margin-top:6px;color:var(--muted)">${r.summary.slice(0,180)}...</div>`;
+        d.addEventListener('click',()=>showCaseDetail(r.id));
+        el.appendChild(d);
+      });
+      // update stat
+      document.getElementById('stat-sim').textContent = results[0]?results[0].score.toFixed(3):'—';
+    }
+
+    /*************** Quick search on dashboard ***************/
+    document.getElementById('btn-quick-search').addEventListener('click',()=>{
+      const q = document.getElementById('quick-search').value.trim();
+      if(!q){alert('Paste summary or judgement to search');return}
+      const results = findSimilarCases(q);
+      const out = document.getElementById('quick-results'); out.innerHTML='';
+      if(!results.length){out.textContent='No matches';return}
+      results.slice(0,5).forEach(r=>{
+        const el = document.createElement('div'); el.className='card'; el.style.marginTop='8px'; el.innerHTML=`<strong>${r.title}</strong><div class="meta">Score: ${r.score.toFixed(3)} — ${r.court} — ${r.date}</div><div style="margin-top:6px;color:var(--muted)">${r.summary.slice(0,160)}...</div>`;
+        el.addEventListener('click',()=>showCaseDetail(r.id)); out.appendChild(el);
+      });
+    });
+
+    /*************** Simple text similarity (bag-of-words cosine) ***************/
+    function tokenize(text){
+      return (text||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(Boolean);
+    }
+
+    function toTermFreq(tokens){
+      const tf = {};
+      tokens.forEach(t=>tf[t]=(tf[t]||0)+1);
+      return tf;
+    }
+
+    function dot(a,b){let s=0; for(const k in a) if(b[k]) s += a[k]*b[k]; return s}
+    function magnitude(a){let s=0; for(const k in a) s+= a[k]*a[k]; return Math.sqrt(s)}
+
+    // findSimilarCases: returns list of other cases with score (0..1)
+    function findSimilarCases(text,excludeId){
+      const cases = getCases();
+      const queryTokens = tokenize(text);
+      const qtf = toTermFreq(queryTokens);
+      const results = [];
+      for(const c of cases){
+        if(excludeId && c.id===excludeId) continue;
+        const ctf = toTermFreq(tokenize(c.summary + ' ' + (c.tags||[]).join(' ')+ ' '+c.title));
+        const numerator = dot(qtf,ctf);
+        const denom = magnitude(qtf)*magnitude(ctf);
+        const score = denom?numerator/denom:0;
+        if(score>0) results.push(Object.assign({},c,{score}));
+      }
+      results.sort((a,b)=>b.score-a.score);
+      return results;
+    }
+
+    /*************** Small utility: update stats ***************/
+    function updateStats(){
+      document.getElementById('stat-cases').textContent = getCases().length;
+      document.getElementById('stat-saved').textContent = getCases().filter(c=>c.addedBy).length;
+    }
+
+    // initial render when app ready
+    renderCaseList();updateStats();
+
+  </script>
+</body>
+</html>
